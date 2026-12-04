@@ -43,7 +43,7 @@ This is that tool. Use it as it is, change it, or give the repo to an AI agent t
 
 ## 🪶 How light it is
 
-Measured on the old laptop while the dashboard ran for about nine minutes on 2026-11-27:
+Measured on the old laptop:
 
 | | Memory (RSS) | CPU |
 |---|---|---|
