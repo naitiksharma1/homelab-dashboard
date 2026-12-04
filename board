@@ -1,0 +1,124 @@
+#!/bin/bash
+# board - clock, system bars, network and apps on the laptop's own text screen.
+# Uses only tmux and python3, which were already installed. Nothing here needs sudo.
+#
+#   Start:   ~/board/board            (type it on the laptop keyboard)
+#   Close:   press q
+#   Keys:    a lists them all: b main board, n night view, s apps on and off, w network,
+#            h home devices, t speed test, u updates, p power (restart or shut down)
+#   Reload:  ~/board/board reload     (after editing a file here; also works over SSH)
+#   Remove:  rm -r ~/board ~/.local/bin/board
+#
+# More in ~/board/README.md.
+
+FONT="Uni2-TerminusBold32x16"   # larger text on the laptop screen; set to "" to keep the normal size
+BOARD_TZ=""                     # time zone of the clock and the date, for example Europe/Berlin; empty = this computer's zone
+
+# Colour shades as number=red-green-blue (hex). They are used only on the laptop's own
+# screen and put back when board closes. 1 red, 2 green, 3 amber, 4 blue, 5 purple, 6 the night clock,
+# 7 text, 8 faint text, 9 to 15 the brighter versions. Set to "" for the normal console colours.
+COLOURS="1=f7768e 2=9ece6a 3=e0af68 4=7aa2f7 5=bb9af7 6=577139 7=c0caf5 8=636da0 9=ff757f 10=b9f27c 11=ffc777 12=82aaff 13=c099ff 14=86e1fc 15=e6ebff"
+
+t() { tmux -L "$SOCK" -f "$DIR/tmux.conf" "$@"; }
+
+colours() {     # prints the Linux console codes for the shades above
+    local pair n v
+    if [ -z "$COLOURS" ]; then
+        printf '\033]R'
+        return
+    fi
+    for pair in $COLOURS; do
+        n="${pair%%=*}"
+        v="${pair#*=}"
+        case "$v" in
+            [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+            *) continue ;;
+        esac
+        case "$n" in
+            [0-9]|1[0-5]) printf '\033]P%x%s' "$n" "$v" ;;
+        esac
+    done
+}
+
+restore() {     # puts the text size and the colours back
+    if [ -n "$coloured" ]; then
+        printf '\033]R' 2>/dev/null
+        coloured=""
+    fi
+    if [ -n "$saved_font" ]; then
+        setfont "$saved_font" 2>/dev/null
+        rm -f "$saved_font"
+        saved_font=""
+    fi
+}
+
+main() {
+    local c f
+    DIR="$(dirname "$(readlink -f "$0")")"
+    SOCK="${BOARD_SOCKET:-board}"   # only tests use another name
+    TZ_NAME="$BOARD_TZ"
+    [ -z "$TZ_NAME" ] && TZ_NAME="$(timedatectl show -p Timezone --value 2>/dev/null)"
+    PANEL="while :; do TZ='$TZ_NAME' python3 '$DIR/panel.py'; sleep 2; done"
+
+    if [ "$1" = "reload" ]; then
+        if ! t has-session -t board 2>/dev/null; then
+            echo "board is not running. Start it with ~/board/board on the laptop keyboard." >&2
+            return 1
+        fi
+        t source-file "$DIR/tmux.conf"
+        t kill-pane -a -t board 2>/dev/null
+        t respawn-pane -k -t board "$PANEL"
+        for c in $(t list-clients -t board -F '#{client_tty}'); do
+            case "$c" in
+                /dev/tty[0-9]*) [ -w "$c" ] && colours > "$c" ;;
+            esac
+            t refresh-client -t "$c" 2>/dev/null
+        done
+        echo "board reloaded"
+        return 0
+    fi
+
+    if [ ! -t 0 ] || [ ! -t 1 ]; then
+        echo "board needs a screen. Type ~/board/board on the laptop keyboard." >&2
+        return 1
+    fi
+    if [ -n "$TMUX" ]; then
+        echo "board: you are inside tmux already. Leave it first, then run ~/board/board." >&2
+        return 1
+    fi
+
+    # Larger text and the colour shades, only on the laptop's own console.
+    # Both are put back when board closes.
+    saved_font=""
+    coloured=""
+    trap restore EXIT
+    trap 'exit 1' HUP INT TERM
+    case "$(tty)" in
+        /dev/tty[0-9]*)
+            if [ -n "$FONT" ]; then
+                f="$(mktemp /tmp/board-font.XXXXXX)"
+                if setfont -O "$f" 2>/dev/null && setfont "$FONT" 2>/dev/null; then
+                    saved_font="$f"
+                else
+                    rm -f "$f"
+                fi
+            fi
+            if [ -n "$COLOURS" ]; then
+                colours
+                coloured=1
+            fi
+            ;;
+    esac
+
+    if t has-session -t board 2>/dev/null; then
+        t attach-session -t board
+    else
+        t new-session -s board "$PANEL"
+    fi
+
+    restore
+    clear
+}
+
+# Everything runs from this one line, so changing this file while board is showing is safe.
+main "$@"; exit
