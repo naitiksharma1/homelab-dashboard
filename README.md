@@ -1,4 +1,4 @@
-# 🏠 homelab-dashboard
+# 🏠 Homelab-Dashboard
 
 **A quiet, text-only dashboard for a headless home server, shown on the server's own screen.**
 
